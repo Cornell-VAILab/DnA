@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teaser preview</title>
+<style>
+  :root { --bg: #090a0c; --ink: #e8e9ec; --dim: #9a9ea8; --naive: #f0a35e; --ours: #7fd69a; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+  .stage { position: relative; aspect-ratio: 1344 / 768; background: #000; border-radius: 10px; overflow: hidden;
+           cursor: ew-resize; user-select: none; touch-action: none; }
+  .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .stage .ours { clip-path: inset(0 0 0 var(--x, 50%)); }
+  .divider { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; margin-left: -1px; background: #fff;
+             box-shadow: 0 0 8px rgba(0, 0, 0, .6); }
+  .divider::after { content: "◂ ▸"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+                    background: #fff; color: #111; font-size: 12px; padding: 5px 8px; border-radius: 14px; white-space: nowrap; }
+  .tag { position: absolute; top: 12px; padding: 5px 10px; border-radius: 6px; background: rgba(0, 0, 0, .62);
+         font-weight: 600; font-size: 14px; }
+  .tag.naive { left: 12px; color: var(--naive); }
+  .tag.ours { right: 12px; color: var(--ours); }
+  .hero { display: grid; grid-template-columns: 1fr 2fr; gap: 14px; align-items: center; margin-bottom: 12px; }
+  .source { position: relative; border-radius: 10px; overflow: hidden; background: #000; }
+  .source video { display: block; width: 100%; aspect-ratio: 1344 / 768; object-fit: cover; }
+  .tag.src { left: 12px; color: var(--ink); }
+  .caption { margin: 12px 2px 0; font-size: 17px; min-height: 2.8em; }
+  .caption b { display: block; color: var(--dim); font-weight: 500; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; } }
+  .thumbs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .thumbs button { padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: #000; cursor: pointer; opacity: .55; }
+  .thumbs button.on { border-color: var(--ours); opacity: 1; }
+  .thumbs video { display: block; width: 100%; }
+  .note { color: var(--dim); font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+  <div>
+    <div class="source"><video id="source" muted playsinline loop preload="auto"></video><div class="tag src">Source</div></div>
+    <p class="caption" id="caption"></p>
+  </div>
+  <div class="stage" id="stage">
+    <video class="naive" muted playsinline preload="auto"></video>
+    <video class="ours" muted playsinline preload="auto"></video>
+    <div class="divider"></div>
+    <div class="tag naive">Naive acceleration · 6×</div>
+    <div class="tag ours">Role-aware acceleration (ours) · 6×</div>
+  </div>
+  </div>
+  <div class="thumbs" id="thumbs"></div>
+  <p class="note">MiniMax-H3, same 6× denoising speedup on both sides. Selected examples. Drag to compare; click video to pause.</p>
+</main>
+<script>
+const CLIPS = [
+  ["pirate_ship", "Add a large wooden pirate ship with black sails sailing on the sea behind the lighthouse."],
+  ["ove_moon", "Turn the moon into a giant bioluminescent jellyfish with long, flowing tentacles."],
+  ["dragon_kite", "Replace the orange clownfish kite with a red dragon kite."],
+  ["dragon", "Add a huge red dragon flying over the green valley."],
+  ["ove_milk_ocean", "Turn the milk into a miniature ocean with tiny waves, sailboats and seagulls."],
+  ["ove_mech_suv", "Turn the SUV into a giant mechanical lion built from car parts."],
+];
+const stage = document.getElementById("stage");
+const [naive, ours] = stage.querySelectorAll("video"), source = document.getElementById("source");
+const caption = document.getElementById("caption"), thumbs = document.getElementById("thumbs");
+let current = -1, pointer = null, moved = false, paused = false;
+
+CLIPS.forEach(([id], i) => {
+  const b = document.createElement("button");
+  b.innerHTML = `<video src="assets/h3/${id}-ours.mp4#t=2.5" muted playsinline preload="metadata"></video>`;
+  b.onclick = () => show(i);
+  thumbs.append(b);
+});
+
+function show(i) {
+  current = i;
+  const [id, text] = CLIPS[i];
+  naive.src = `assets/h3/${id}-naive.mp4`;
+  ours.src = `assets/h3/${id}-ours.mp4`;
+  source.src = `assets/h3/${id}-source.mp4`;
+  caption.innerHTML = `<b>Edit instruction</b>${text}`;
+  [...thumbs.children].forEach((b, k) => b.classList.toggle("on", k === i));
+  paused = false;
+  [naive, ours, source].forEach(v => v.play().catch(() => {}));
+}
+ours.onended = () => show((current + 1) % CLIPS.length);
+
+let position = .5, lastFrame = performance.now();
+function setX(fraction) {
+  position = Math.max(0, Math.min(1, fraction));
+  stage.style.setProperty("--x", `${position * 100}%`);
+}
+function frame(now) {
+  if (pointer === null) {
+    const target = .5 + .32 * Math.sin(now / 1400);
+    const blend = 1 - Math.exp(-Math.min(50, now - lastFrame) / 180);
+    setX(position + (target - position) * blend);
+  }
+  if (!paused && Math.abs(naive.currentTime - ours.currentTime) > .06) naive.currentTime = ours.currentTime;
+  lastFrame = now;
+  requestAnimationFrame(frame);
+}
+stage.onpointerdown = e => {
+  if (pointer !== null || e.button !== 0) return;
+  pointer = e.pointerId;
+  moved = false;
+  stage.setPointerCapture(pointer);
+};
+stage.onpointermove = e => {
+  if (e.pointerId !== pointer) return;
+  moved = true;
+  const r = stage.getBoundingClientRect();
+  setX((e.clientX - r.left) / r.width);
+};
+stage.onpointerup = e => {
+  if (e.pointerId !== pointer) return;
+  pointer = null;
+  if (moved) return;
+  paused = !paused;
+  [naive, ours, source].forEach(v => paused ? v.pause() : v.play().catch(() => {}));
+};
+stage.onpointercancel = stage.onlostpointercapture = e => {
+  if (e.pointerId === pointer) pointer = null;
+};
+show(0);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

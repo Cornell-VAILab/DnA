@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DnA method animation (preview)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.method-live{max-width:1100px;margin:40px auto;padding-inline:16px}
+.method-live svg{display:block;width:100%;height:auto;background:#fff;border-radius:8px;cursor:pointer;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+.method-live .bar{display:flex;gap:14px;align-items:center;margin-top:10px;color:var(--muted);font-size:.85rem}
+.method-live .bar span{flex:1}
+/* Every animated part fades between an idle and a lit state. */
+#m [data-part]{opacity:.22;transition:opacity .35s}
+#m [data-part].on{opacity:1}
+#m .tile{transition:opacity .35s}
+#m .tile.updated{animation:updated .55s ease-out both}
+@keyframes updated{0%{opacity:1}35%{opacity:.15}100%{opacity:1}}
+#m .arm{transition:transform .35s;transform-box:fill-box;transform-origin:0 50%}
+#m .needle{transition:transform .5s;transform-box:fill-box;transform-origin:50% 100%}
+#m .cell{transition:stroke-width .2s}
+#m .cell.now{stroke:#33475b;stroke-width:2.4}
+#m .dot{transition:cx .5s,fill .3s}
+#m text{user-select:none}
+@media(prefers-reduced-motion:reduce){#m *{transition:none!important;animation:none!important}}
+</style>
+<main class="method-live">
+<h2>How it works</h2>
+<p class="intro">At every denoising step, source and target each check their own schedule: reuse the cached features, or recompute them on a reduced set of tokens. Click the figure to pause.</p>
+<svg id="m" viewBox="0 0 980 560" role="img" aria-label="Animated method figure: at each denoising step the source and target streams independently reuse cached features or recompute them with token reduction.">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>
+</defs>
+
+<!-- Timeline -->
+<text x="28" y="50" font-size="13" font-weight="700" fill="#33475b" letter-spacing=".5">DENOISING STEPS</text>
+<line x1="28" y1="72" x2="950" y2="72" stroke="#8a94a3" stroke-width="2" marker-end="url(#ah)"/>
+<g id="ticks"></g>
+<circle id="now" class="dot" cx="200" cy="72" r="11" fill="#33475b"/>
+<text id="steplabel" x="490" y="30" text-anchor="middle" font-size="15" font-weight="700" fill="#33475b">Step 1</text>
+
+<!-- Input and output token columns -->
+<text x="112" y="150" text-anchor="middle" font-size="20" font-weight="700">Input</text>
+<text x="906" y="150" text-anchor="middle" font-size="20" font-weight="700">Output</text>
+<text x="30" y="262" font-size="16" font-weight="700" fill="#2f6fb7">Source</text>
+<text x="36" y="402" font-size="16" font-weight="700" fill="#d64545">Target</text>
+<g id="cols"></g>
+
+<!-- Method panel -->
+<rect x="170" y="150" width="680" height="380" rx="60" fill="#eef2f5" stroke="#6b7684" stroke-width="2.5"/>
+
+<!-- One lane per stream, drawn by the script -->
+<g id="lanes"></g>
+</svg>
+<div class="bar"><span id="caption"></span></div>
+</main>
+<script>
+// Schedules: 1 = recompute, 0 = reuse. The source changes little, so it is recomputed rarely;
+// the target is recomputed often.
+const STEPS = 10;   // steps animated; denoising continues past them, drawn as an ellipsis
+const plan = {
+  source: [1, 1, 0, 0, 0, 0, 0, 1, 0, 0],
+  target: [1, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+};
+const keep = {source: 0.4, target: 0.9};            // tokens kept by temporal reduction when recomputed
+const look = {
+  source: {y: 250, tile: '#6aa5d8', edge: '#2f6fb7', pale: '#e3eefa', name: 'Source'},
+  target: {y: 390, tile: '#e07070', edge: '#d64545', pale: '#fae6e6', name: 'Target'},
+};
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('m');
+function el(tag, attrs, parent, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+// A tick (the stream is reused at this step) or an empty day (it is recomputed), as in the paper figure.
+function mark(parent, x, y, reuse) {
+  return reuse
+    ? el('path', {d: `M${x + 2.5} ${y + 6.5}l3 3.2l5.5-7`, fill: 'none', stroke: '#8fbf3f', 'stroke-width': 2.2,
+                  'stroke-linecap': 'round', 'stroke-linejoin': 'round'}, parent)
+    : el('rect', {x: x + 3.5, y: y + 3, width: 6.5, height: 6.5, fill: '#c3c9d1'}, parent);
+}
+// A small calendar page with the stream's colour on top. Returns its outline, which is highlighted at the current step.
+function calendar(parent, x, y, role, reuse) {
+  const g = el('g', {}, parent);
+  const page = el('rect', {x, y, width: 20, height: 20, rx: 2.5, fill: '#fff', stroke: '#b9c0ca', class: 'cell'}, g);
+  el('path', {d: `M${x} ${y + 6}v-3.5a2.5 2.5 0 0 1 2.5-2.5h15a2.5 2.5 0 0 1 2.5 2.5v3.5z`, fill: look[role].edge}, g);
+  for (const dx of [6, 14]) el('rect', {x: x + dx - 1, y: y - 2, width: 2, height: 4.5, rx: 1, fill: '#fff', stroke: look[role].edge, 'stroke-width': .6}, g);
+  mark(g, x + 3.5, y + 6.5, reuse);
+  return page;
+}
+
+// Timeline ticks with the two per-stream calendars under each step.
+const ticks = document.getElementById('ticks');
+const stepX = i => 200 + i * 60;
+el('text', {x: stepX(STEPS) + 20, y: 80, 'text-anchor': 'middle', 'font-size': 26, 'font-weight': 700, fill: '#8a94a3'}, ticks, '…');
+for (let i = 0; i < STEPS; i++) {
+  el('circle', {cx: stepX(i), cy: 72, r: 5, fill: '#b9c0ca'}, ticks);
+  for (const [j, role] of ['source', 'target'].entries()) {
+    calendar(ticks, stepX(i) - 23 + j * 24, 88, role, plan[role][i] === 0).setAttribute('data-step', i);
+  }
+}
+const legend = el('g', {'font-size': 11, fill: '#6b7684'}, ticks);
+mark(legend, 28, 96, true);
+el('text', {x: 46, y: 106}, legend, 'reuse');
+mark(legend, 86, 96, false);
+el('text', {x: 104, y: 106}, legend, 'recompute');
+
+// Token columns.
+const cols = document.getElementById('cols');
+const tiles = {};
+for (const [side, x] of [['in', 92], ['out', 886]]) {
+  for (const role of ['source', 'target']) {
+    const L = look[role];
+    el('rect', {x: x - 8, y: L.y - 66, width: 56, height: 132, rx: 6, fill: L.pale, stroke: L.edge, 'stroke-width': 2}, cols);
+    tiles[side + role] = [0, 1, 2, 3, 4].map(k =>
+      el('rect', {x: x, y: L.y - 58 + k * 24, width: 40, height: 18, rx: 4, fill: L.tile, class: 'tile'}, cols));
+  }
+}
+
+// Lanes: CHECK, switch, REUSE branch (with cache) and COMPUTE branch (with token reduction).
+const lanes = document.getElementById('lanes');
+const parts = {};
+for (const role of ['source', 'target']) {
+  const L = look[role], y = L.y, g = el('g', {}, lanes), P = parts[role] = {};
+  const reuseY = role === 'source' ? y - 42 : y + 42, computeY = role === 'source' ? y + 42 : y - 42;
+  el('line', {x1: 142, y1: y, x2: 196, y2: y, stroke: L.edge, 'stroke-width': 2.5, 'marker-end': 'url(#ah)'}, g);
+  // CHECK box with the stream's schedule.
+  el('rect', {x: 200, y: y - 46, width: 190, height: 92, rx: 16, fill: '#e6ebf2', stroke: '#33475b', 'stroke-width': 2}, g);
+  el('rect', {x: 208, y: y - 38, width: 104, height: 76, rx: 12, fill: '#fff', stroke: '#33475b', 'stroke-width': 1.5}, g);
+  el('path', {d: `M208 ${y - 20}v-6a12 12 0 0 1 12-12h80a12 12 0 0 1 12 12v6z`, fill: L.edge}, g);
+  P.cells = plan[role].map((v, i) => {
+    const cx = 215 + (i % 5) * 15, cy = y - 15 + Math.floor(i / 5) * 15;
+    const cell = el('rect', {x: cx, y: cy, width: 13, height: 13, rx: 2, class: 'cell', fill: '#fff', stroke: '#d5dae1'}, g);
+    mark(g, cx, cy, v === 0);
+    return cell;
+  });
+  el('text', {x: 298, y: y + 10, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#8a94a3'}, g, '…');
+  el('text', {x: 260, y: y + 28, 'text-anchor': 'middle', 'font-size': 11, 'font-style': 'italic', fill: '#566370'}, g, L.name + ' steps');
+  el('text', {x: 351, y: y + 6, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#33475b'}, g, 'CHECK');
+  // Switch.
+  el('line', {x1: 390, y1: y, x2: 410, y2: y, stroke: '#33475b', 'stroke-width': 2.5}, g);
+  el('circle', {cx: 410, cy: y, r: 4, fill: '#33475b'}, g);
+  P.arm = el('line', {x1: 410, y1: y, x2: 452, y2: y, stroke: '#33475b', 'stroke-width': 3, class: 'arm'}, g);
+  P.angle = {reuse: Math.atan2(reuseY - y, 42) * 180 / Math.PI, compute: Math.atan2(computeY - y, 42) * 180 / Math.PI};
+  // REUSE branch.
+  const R = P.reuse = el('g', {'data-part': ''}, g);
+  el('rect', {x: 462, y: reuseY - 20, width: 120, height: 40, rx: 7, fill: '#e6efd3', stroke: '#9bbb59', 'stroke-width': 2.5}, R);
+  el('text', {x: 522, y: reuseY + 6, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#8aaa48'}, R, 'REUSE');
+  el('line', {x1: 584, y1: reuseY, x2: 642, y2: reuseY, stroke: '#9bbb59', 'stroke-width': 2, 'marker-end': 'url(#ah)'}, R);
+  el('text', {x: 612, y: reuseY - 6, 'text-anchor': 'middle', 'font-size': 11, 'font-style': 'italic', 'font-weight': 700, fill: '#8aaa48'}, R, 'read');
+  el('path', {d: `M734 ${reuseY} C 800 ${reuseY}, 800 ${y}, 874 ${y}`, fill: 'none', stroke: '#9bbb59', 'stroke-width': 2, 'marker-end': 'url(#ah)'}, R);
+  // Cache (always visible; it pulses when written or read).
+  const C = P.cache = el('g', {'data-part': '', class: 'on'}, g);
+  el('path', {d: `M646 ${reuseY - 18} v36 a44 9 0 0 0 88 0 v-36`, fill: L.pale, stroke: L.edge, 'stroke-width': 2}, C);
+  el('ellipse', {cx: 690, cy: reuseY - 18, rx: 44, ry: 9, fill: L.pale, stroke: L.edge, 'stroke-width': 2}, C);
+  el('text', {x: 690, y: reuseY + 6, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#33475b'}, C, L.name + ' cache');
+  P.fill = el('rect', {x: 652, y: reuseY + 12, width: 0, height: 5, rx: 2.5, fill: L.edge, style: 'transition:width .4s'}, C);
+  // COMPUTE branch with token reduction.
+  const K = P.compute = el('g', {'data-part': ''}, g);
+  el('rect', {x: 462, y: computeY - 28, width: 300, height: 56, rx: 9, fill: '#efe6fa', stroke: '#7a3fc8', 'stroke-width': 2.5}, K);
+  el('rect', {x: 470, y: computeY - 21, width: 172, height: 42, rx: 7, fill: '#fff', stroke: '#7a3fc8', 'stroke-width': 1.5}, K);
+  el('text', {x: 522, y: computeY - 3, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: '#4b1f8f'}, K, 'Token');
+  el('text', {x: 522, y: computeY + 13, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: '#4b1f8f'}, K, 'Reduction');
+  el('path', {d: `M588 ${computeY + 10} a20 20 0 0 1 40 0`, fill: 'none', stroke: '#d9cdef', 'stroke-width': 6}, K);
+  P.needle = el('line', {x1: 608, y1: computeY + 10, x2: 608, y2: computeY - 8, stroke: '#33475b', 'stroke-width': 2.5,
+                         'stroke-linecap': 'round', class: 'needle'}, K);
+  P.kept = el('text', {x: 608, y: computeY + 20, 'text-anchor': 'middle', 'font-size': 8.5, fill: '#4b1f8f'}, K, '');
+  el('text', {x: 702, y: computeY + 6, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#7a3fc8'}, K, 'COMPUTE');
+  el('path', {d: `M762 ${computeY} C 820 ${computeY}, 810 ${y}, 874 ${y}`, fill: 'none', stroke: '#7a3fc8', 'stroke-width': 2, 'marker-end': 'url(#ah)'}, K);
+  const wy = role === 'source' ? [computeY - 28, reuseY + 27] : [computeY + 28, reuseY - 27];
+  el('line', {x1: 690, y1: wy[0], x2: 690, y2: wy[1], stroke: '#7a3fc8', 'stroke-width': 2, 'marker-end': 'url(#ah)'}, K);
+  el('text', {x: 698, y: (wy[0] + wy[1]) / 2 + 4, 'font-size': 11, 'font-style': 'italic', 'font-weight': 700, fill: '#7a3fc8'}, K, 'write');
+}
+
+// Playback.
+const caption = document.getElementById('caption');
+let step = 0, playing = true, timer = 0;
+function show(i) {
+  document.getElementById('now').setAttribute('cx', stepX(i));
+  document.getElementById('steplabel').textContent = 'Step ' + (i + 1);
+  for (const c of svg.querySelectorAll('.cell')) c.classList.remove('now');
+  for (const c of ticks.querySelectorAll('[data-step="' + i + '"]')) c.classList.add('now');
+  const said = [];
+  for (const role of ['source', 'target']) {
+    const P = parts[role], compute = plan[role][i] === 1, n = compute ? Math.round(5 * keep[role]) : 0;
+    P.cells[i].classList.add('now');
+    P.arm.style.transform = 'rotate(' + P.angle[compute ? 'compute' : 'reuse'] + 'deg)';
+    P.compute.classList.toggle('on', compute);
+    P.reuse.classList.toggle('on', !compute);
+    P.needle.style.transform = 'rotate(' + (compute ? (1 - keep[role]) * 150 - 75 : -75) + 'deg)';
+    P.kept.textContent = compute ? Math.round(100 * keep[role]) + '% of tokens' : '';
+    if (compute) P.fill.setAttribute('width', 76);
+    // Input tiles: the ones processed this step stay solid, the reduced or skipped ones fade.
+    tiles['in' + role].forEach((t, k) => t.style.opacity = k < n ? 1 : 0.25);
+    // Output tiles blink once in their own colour when the stream's features arrive, reused or recomputed.
+    tiles['out' + role].forEach((t, k) => {
+      t.classList.remove('updated');
+      t.getBoundingClientRect();              // restart the animation
+      t.style.animationDelay = 0.45 + k * 0.05 + 's';
+      t.classList.add('updated');
+    });
+    said.push(look[role].name + (compute ? ' recomputed on ' + Math.round(100 * keep[role]) + '% of its tokens' : ' reused from cache'));
+  }
+  caption.textContent = said.join(' · ');
+}
+function tick() {
+  show(step);
+  step = (step + 1) % STEPS;
+  timer = setTimeout(tick, step === 0 ? 3200 : 1600);
+}
+svg.onclick = () => {
+  playing = !playing;
+  clearTimeout(timer);
+  if (playing) tick();
+};
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { playing = false; show(7); }
+else new IntersectionObserver(([e]) => {
+  clearTimeout(timer);
+  if (e.isIntersecting && playing) tick();
+}).observe(svg);
+</script>
+</html>
