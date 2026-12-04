@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f9fb"><meta name="description" content="Divide and Accelerate is a training-free approach to efficient video editing that exploits differences between source and target tokens.">
 <title>DnA · Divide and Accelerate</title>
-<link rel="icon" type="image/png" href="assets/favicon.png?v=4"><link rel="stylesheet" href="style.css?v=48">
+<link rel="icon" type="image/png" href="assets/favicon.png?v=4"><link rel="stylesheet" href="style.css?v=49">
 <script defer src="clip-frames.js?v=2"></script><script defer src="examples.js?v=34"></script><script defer src="page.js?v=43"></script><script defer src="analysis.js?v=34"></script><script defer src="teaser-wipe.js?v=44"></script>
 </head>
 <body>
@@ -42,9 +42,8 @@
 <section class="viewer teaser" id="teaser" aria-label="Video teaser"></section>
 -->
 <aside class="tldr" id="tldr">
+<div class="tldr-heading">
 <strong>TL;DR</strong>
-<div class="tldr-summary">
-<p>We uncover a consistent asymmetry in video editing models: <b class="source">source</b> features are more redundant than <b class="target">target</b> features across both denoising steps and neighboring frames. <b>We introduce a role-aware mechanism that exploits this asymmetry</b>, improving the quality–compute trade-off across video editors and up to 10× FLOPs acceleration.</p>
 <svg class="tldr-scale" viewBox="0 0 96 96" role="img" aria-label="Tilted scale with a raised blue source pan and a lower red target pan">
   <path fill="var(--muted)" d="M 45 11 C 45 9.3 46.3 8 48 8 C 49.7 8 51 9.3 51 11 L 51 78 L 60 78 L 60 82 L 72 82 L 72 88 L 24 88 L 24 82 L 36 82 L 36 78 L 45 78 Z"/>
   <g class="source" fill="currentColor">
@@ -59,6 +58,7 @@
   <circle cx="48" cy="22" r="2.2" fill="var(--bg)"/>
 </svg>
 </div>
+<p class="tldr-summary">We uncover a consistent asymmetry in video editing models: <b class="source">source</b> features are more redundant than <b class="target">target</b> features across both denoising steps and neighboring frames. <b>We introduce a role-aware mechanism that exploits this asymmetry</b>, improving the quality–compute trade-off across video editors and up to 10× FLOPs acceleration.</p>
 </aside>
 <section class="chapter abstract" id="abstract"><h2>Abstract</h2><p>Modern video editing models are typically built upon pretrained video generation models, inheriting their substantial computational demands while introducing additional overhead to process the source video. This creates a paradoxical compute regime: editing requires additional computation to process the source video, even though source tokens encode content that is given and need not be synthesized from scratch.
 %Yet, this added complexity presents an intriguing paradox: while target tokens must be progressively synthesized, source tokens already encode much of the desired layout, appearance, and dynamics. 
