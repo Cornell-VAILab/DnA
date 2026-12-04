@@ -12,6 +12,7 @@
     <sup>1</sup> <a href="https://www.cornell.edu/">Cornell University</a> &emsp;
     <sup>2</sup> <a href="https://decart.ai/">Decart</a>
   </p>
+  <p><a href="https://arxiv.org/abs/2612.06310">Paper (arXiv)</a></p>
   <p><strong>Code and acceleration policies will be released upon acceptance.</strong></p>
 </div>
 
@@ -21,10 +22,11 @@
 
 ```bibtex
 @article{phung2026dna,
-  title = {Divide and Accelerate: Exploiting Source–Target Asymmetry for Efficient Video Editing},
+  title = {Divide and Accelerate: Exploiting Source-Target Asymmetry for Efficient Video Editing},
   author = {Hao Phung and Matan Levy and Kfir Aberman and Hadar Averbuch-Elor},
-  journal = {arXiv preprint arXiv:<tbd>},
-  year = {2026}
+  journal = {arXiv preprint arXiv:2612.06310},
+  year = {2026},
+  url = {https://arxiv.org/abs/2612.06310}
 }
 ```
 
